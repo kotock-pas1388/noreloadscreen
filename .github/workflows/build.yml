@@ -213,7 +213,7 @@ jobs:
                   if (config == null || !config.notify) return;
                   Minecraft client = Minecraft.getInstance();
                   if (client.player != null) {
-                      client.player.sendMessage(Component.literal(message), false);
+                      client.player.sendSystemMessage(Component.literal(message));
                   }
               }
           }
