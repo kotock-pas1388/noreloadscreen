@@ -91,7 +91,7 @@ jobs:
             "id": "noreloadscreen",
             "version": "1.0.0",
             "name": "No Reload Screen",
-            "description": "Загружает ресурспаки в фоне без экрана загрузки.",
+            "description": "Загружает ресурспаки в фоне и показывает тонкую полосу прогресса вверху экрана.",
             "authors": ["You"],
             "environment": "client",
             "entrypoints": {
@@ -112,56 +112,10 @@ jobs:
             "required": true,
             "package": "com.example.noreloadscreen.mixin",
             "compatibilityLevel": "JAVA_25",
-            "client": ["MinecraftClientMixin", "GuiMixin"],
+            "client": ["GuiMixin", "LoadingOverlayAccessor"],
             "injectors": {
               "defaultRequire": 0
             }
-          }
-          EOF
-
-          cat <<'EOF' > src/main/java/com/example/noreloadscreen/Config.java
-          package com.example.noreloadscreen;
-
-          import com.google.gson.Gson;
-          import com.google.gson.GsonBuilder;
-          import net.fabricmc.loader.api.FabricLoader;
-
-          import java.io.IOException;
-          import java.nio.file.Files;
-          import java.nio.file.Path;
-
-          public class Config {
-              public boolean enabled = true;
-              public boolean notify = true;
-              public boolean debug = true;
-
-              private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-              private static final Path PATH = FabricLoader.getInstance()
-                      .getConfigDir().resolve("no_reload_screen.json");
-
-              public static Config load() {
-                  Config config = new Config();
-                  if (Files.exists(PATH)) {
-                      try {
-                          String json = Files.readString(PATH);
-                          config = GSON.fromJson(json, Config.class);
-                          if (config == null) config = new Config();
-                      } catch (IOException e) {
-                          NoReloadScreenMod.LOGGER.error("Failed to load config", e);
-                      }
-                  }
-                  config.save();
-                  return config;
-              }
-
-              public void save() {
-                  try {
-                      Files.createDirectories(PATH.getParent());
-                      Files.writeString(PATH, GSON.toJson(this));
-                  } catch (IOException e) {
-                      NoReloadScreenMod.LOGGER.error("Failed to save config", e);
-                  }
-              }
           }
           EOF
 
@@ -169,106 +123,43 @@ jobs:
           package com.example.noreloadscreen;
 
           import net.fabricmc.api.ClientModInitializer;
-          import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
-          import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
+          import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+          import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
           import net.minecraft.client.Minecraft;
-          import net.minecraft.network.chat.Component;
+          import net.minecraft.resources.ResourceLocation;
+          import net.minecraft.server.packs.resources.ReloadInstance;
           import org.slf4j.Logger;
           import org.slf4j.LoggerFactory;
 
           public class NoReloadScreenMod implements ClientModInitializer {
               public static final String MOD_ID = "noreloadscreen";
               public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
-              private static Config config;
+              private static ReloadInstance activeReload;
 
               @Override
               public void onInitializeClient() {
-                  config = Config.load();
-
-                  ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
-                      dispatcher.register(ClientCommands.literal("noreloadscreen")
-                          .then(ClientCommands.literal("reload").executes(ctx -> {
-                              config = Config.load();
-                              ctx.getSource().sendFeedback(Component.literal("§a[NoReload] Конфиг перезагружен. enabled=" + config.enabled));
-                              return 1;
-                          }))
-                          .then(ClientCommands.literal("toggle").executes(ctx -> {
-                              config.enabled = !config.enabled;
-                              config.save();
-                              ctx.getSource().sendFeedback(Component.literal("§a[NoReload] Мод " + (config.enabled ? "включён" : "выключен")));
-                              return 1;
-                          }))
-                      );
-                  });
-
+                  HudElementRegistry.attachElementBefore(
+                      VanillaHudElements.CHAT,
+                      ResourceLocation.fromNamespaceAndPath(MOD_ID, "progress_bar"),
+                      (graphics, tickCounter) -> {
+                          if (activeReload == null) return;
+                          if (activeReload.isComplete()) {
+                              activeReload = null;
+                              return;
+                          }
+                          float progress = activeReload.getProgress();
+                          int width = Minecraft.getInstance().getWindow().getGuiScaledWidth();
+                          int barHeight = 3;
+                          graphics.fill(0, 0, width, barHeight, 0x80000000);
+                          int filled = (int) (width * progress);
+                          graphics.fill(0, 0, filled, barHeight, 0xFF00FF00);
+                      }
+                  );
                   LOGGER.info("NoReloadScreen initialized");
               }
 
-              public static Config getConfig() {
-                  if (config == null) config = Config.load();
-                  return config;
-              }
-
-              public static void notifyPlayer(String message) {
-                  if (config == null || !config.notify) return;
-                  Minecraft client = Minecraft.getInstance();
-                  if (client.player != null) {
-                      client.player.sendSystemMessage(Component.literal(message));
-                  }
-              }
-          }
-          EOF
-
-          cat <<'EOF' > src/main/java/com/example/noreloadscreen/mixin/MinecraftClientMixin.java
-          package com.example.noreloadscreen.mixin;
-
-          import com.example.noreloadscreen.Config;
-          import com.example.noreloadscreen.NoReloadScreenMod;
-          import net.minecraft.client.Minecraft;
-          import net.minecraft.client.gui.screens.Overlay;
-          import net.minecraft.client.gui.screens.Screen;
-          import org.spongepowered.asm.mixin.Mixin;
-          import org.spongepowered.asm.mixin.injection.At;
-          import org.spongepowered.asm.mixin.injection.Inject;
-          import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-
-          @Mixin(Minecraft.class)
-          public class MinecraftClientMixin {
-
-              @Inject(method = "setOverlay", at = @At("HEAD"), cancellable = true, require = 0)
-              private void onSetOverlay(Overlay overlay, CallbackInfo ci) {
-                  Config config = NoReloadScreenMod.getConfig();
-                  if (!config.enabled || overlay == null) return;
-
-                  String className = overlay.getClass().getSimpleName().toLowerCase();
-                  if (config.debug) {
-                      NoReloadScreenMod.LOGGER.info("[NoReload] Minecraft.setOverlay -> {}", overlay.getClass().getName());
-                  }
-
-                  if (className.contains("loadingoverlay") || className.contains("reload")) {
-                      ci.cancel();
-                      if (config.notify) {
-                          NoReloadScreenMod.notifyPlayer("§a[NoReload] Экран загрузки скрыт, ресурсы грузятся в фоне");
-                      }
-                  }
-              }
-
-              @Inject(method = "setScreen", at = @At("HEAD"), cancellable = true, require = 0)
-              private void onSetScreen(Screen screen, CallbackInfo ci) {
-                  Config config = NoReloadScreenMod.getConfig();
-                  if (!config.enabled || screen == null) return;
-
-                  String className = screen.getClass().getSimpleName().toLowerCase();
-                  if (config.debug) {
-                      NoReloadScreenMod.LOGGER.info("[NoReload] Minecraft.setScreen -> {}", screen.getClass().getName());
-                  }
-
-                  if (className.contains("reload")) {
-                      ci.cancel();
-                      if (config.notify) {
-                          NoReloadScreenMod.notifyPlayer("§a[NoReload] Экран загрузки скрыт, ресурсы грузятся в фоне");
-                      }
-                  }
+              public static void setActiveReload(ReloadInstance reload) {
+                  activeReload = reload;
               }
           }
           EOF
@@ -276,10 +167,11 @@ jobs:
           cat <<'EOF' > src/main/java/com/example/noreloadscreen/mixin/GuiMixin.java
           package com.example.noreloadscreen.mixin;
 
-          import com.example.noreloadscreen.Config;
           import com.example.noreloadscreen.NoReloadScreenMod;
           import net.minecraft.client.gui.Gui;
+          import net.minecraft.client.gui.screens.LoadingOverlay;
           import net.minecraft.client.gui.screens.Overlay;
+          import net.minecraft.server.packs.resources.ReloadInstance;
           import org.spongepowered.asm.mixin.Mixin;
           import org.spongepowered.asm.mixin.injection.At;
           import org.spongepowered.asm.mixin.injection.Inject;
@@ -287,24 +179,31 @@ jobs:
 
           @Mixin(Gui.class)
           public class GuiMixin {
-
               @Inject(method = "setOverlay", at = @At("HEAD"), cancellable = true, require = 0)
               private void onSetOverlay(Overlay overlay, CallbackInfo ci) {
-                  Config config = NoReloadScreenMod.getConfig();
-                  if (!config.enabled || overlay == null) return;
-
-                  String className = overlay.getClass().getSimpleName().toLowerCase();
-                  if (config.debug) {
-                      NoReloadScreenMod.LOGGER.info("[NoReload] Gui.setOverlay -> {}", overlay.getClass().getName());
-                  }
-
-                  if (className.contains("loadingoverlay") || className.contains("reload")) {
-                      ci.cancel();
-                      if (config.notify) {
-                          NoReloadScreenMod.notifyPlayer("§a[NoReload] Экран загрузки скрыт, ресурсы грузятся в фоне");
+                  if (overlay instanceof LoadingOverlay loadingOverlay) {
+                      ReloadInstance reload = ((LoadingOverlayAccessor) loadingOverlay).getReload();
+                      if (reload != null) {
+                          NoReloadScreenMod.setActiveReload(reload);
+                          ci.cancel();
                       }
                   }
               }
+          }
+          EOF
+
+          cat <<'EOF' > src/main/java/com/example/noreloadscreen/mixin/LoadingOverlayAccessor.java
+          package com.example.noreloadscreen.mixin;
+
+          import net.minecraft.client.gui.screens.LoadingOverlay;
+          import net.minecraft.server.packs.resources.ReloadInstance;
+          import org.spongepowered.asm.mixin.Mixin;
+          import org.spongepowered.asm.mixin.gen.Accessor;
+
+          @Mixin(LoadingOverlay.class)
+          public interface LoadingOverlayAccessor {
+              @Accessor("reload")
+              ReloadInstance getReload();
           }
           EOF
 
