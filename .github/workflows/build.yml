@@ -33,9 +33,9 @@ jobs:
           org.gradle.parallel=true
 
           minecraft_version=26.2
-          loader_version=0.19.3
-          fabric_version=0.156.0+26.2
-          loom_version=1.17.17
+          loader_version=0.19.5
+          fabric_version=0.161.0+26.2
+          loom_version=1.17.19
 
           mod_version=1.0.0
           maven_group=com.example
@@ -99,7 +99,7 @@ jobs:
             },
             "mixins": ["noreloadscreen.mixins.json"],
             "depends": {
-              "fabricloader": ">=0.19.3",
+              "fabricloader": ">=0.19.5",
               "minecraft": "~26.2",
               "java": ">=25",
               "fabric-api": "*"
@@ -169,8 +169,8 @@ jobs:
           package com.example.noreloadscreen;
 
           import net.fabricmc.api.ClientModInitializer;
-          import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
           import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+          import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
           import net.minecraft.client.Minecraft;
           import net.minecraft.network.chat.Component;
           import org.slf4j.Logger;
@@ -186,13 +186,13 @@ jobs:
                   config = Config.load();
 
                   ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
-                      dispatcher.register(ClientCommandManager.literal("noreloadscreen")
-                          .then(ClientCommandManager.literal("reload").executes(ctx -> {
+                      dispatcher.register(ClientCommands.literal("noreloadscreen")
+                          .then(ClientCommands.literal("reload").executes(ctx -> {
                               config = Config.load();
                               ctx.getSource().sendFeedback(Component.literal("§a[NoReload] Конфиг перезагружен. enabled=" + config.enabled));
                               return 1;
                           }))
-                          .then(ClientCommandManager.literal("toggle").executes(ctx -> {
+                          .then(ClientCommands.literal("toggle").executes(ctx -> {
                               config.enabled = !config.enabled;
                               config.save();
                               ctx.getSource().sendFeedback(Component.literal("§a[NoReload] Мод " + (config.enabled ? "включён" : "выключен")));
@@ -213,7 +213,7 @@ jobs:
                   if (config == null || !config.notify) return;
                   Minecraft client = Minecraft.getInstance();
                   if (client.player != null) {
-                      client.player.displayClientMessage(Component.literal(message), false);
+                      client.player.sendMessage(Component.literal(message), false);
                   }
               }
           }
